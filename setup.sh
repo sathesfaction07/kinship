@@ -154,7 +154,7 @@ shared = [case for case in kept if case.case_id == "C9001"]
 assert len(shared) == 2 and {c.region for c in shared} == {Region.NA, Region.EU}
 print("       one case_id present in two regions stayed TWO cases")
 
-audits = {audit.region: audit for audit in audit_pages(kept)}
+audits = {audit.region: audit for audit in audit_pages(rows)}
 assert audits[Region.FE].verdict is Completeness.GAP_IN_PAGES
 assert audits[Region.FE].missing_pages == (2,)
 assert audits[Region.EU].verdict is Completeness.UNVERIFIABLE
@@ -214,9 +214,9 @@ print(f"         {[names[m] for m in sorted(inside)]}")
 for linkage in (Linkage.COMPLETE, Linkage.CANONICAL):
     assert results[linkage][2] == []
 assert results[Linkage.CANONICAL][0].precision == 1.0
-assert results[Linkage.CANONICAL][0].recall < 0.4
-print("       canonical grouping never merges wrongly (P=1.000) and finds barely a third")
-print("         of the true pairs, which is what perfect precision costs here")
+assert results[Linkage.CANONICAL][0].recall < 0.6
+print("       canonical grouping never merges wrongly (P=1.000) and misses close to")
+print("         half of the true pairs, which is what perfect precision costs here")
 
 # No rule dominates: the best cluster F1 is also the only one that chains, and it is not the
 # most precise. That is the honest headline.

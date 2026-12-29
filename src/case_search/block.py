@@ -39,7 +39,8 @@ def prefix_key(case: Case, length: int = 4) -> frozenset[str]:
     normalisation has to happen before blocking rather than after. The second case it cannot
     save at all.
     """
-    return frozenset({canonical(case.merchant_name)[:length]})
+    name = canonical(case.merchant_name)
+    return frozenset({name[:length]}) if name else frozenset()
 
 
 def token_key(case: Case) -> frozenset[str]:
@@ -53,7 +54,7 @@ def token_key(case: Case) -> frozenset[str]:
     a block of size k contributes k(k-1)/2 comparisons. So this trades work for recall in the
     opposite direction to `prefix_key`, and `MAX_BLOCK` caps the damage.
     """
-    return tokens(case.merchant_name) or frozenset({""})
+    return tokens(case.merchant_name)
 
 
 def combined_key(case: Case) -> frozenset[str]:

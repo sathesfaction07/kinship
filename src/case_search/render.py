@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from case_search.measure import Comparison, Score
-from case_search.models import Case, Completeness, Duplicate, Entity, PageAudit
+from case_search.models import Case, Completeness, Duplicate, Entity, PageAudit, Region
 
 
 def _percent(value: float | None) -> str:
@@ -62,21 +62,29 @@ def render_dedupe(
         Completeness.COMPLETE: 3,
     }
     for audit in sorted(audits, key=lambda a: order[a.verdict]):
-        declared = "none declared" if audit.declared_total is None else str(audit.declared_total)
+        declared = "none" if audit.declared_total is None else str(audit.declared_total)
         lines.append(
             f"  [{audit.verdict.value:<13}] {audit.region.value}: {audit.cases_seen} case(s), "
-            f"declared {declared}, pages {list(audit.pages_seen)}"
+            f"declared total {declared}, pages {list(audit.pages_seen)}"
         )
         if audit.verdict is Completeness.GAP_IN_PAGES:
             lines.append(
                 f"                    page(s) {list(audit.missing_pages)} were never seen. "
                 "Any case on them is missing and NO matcher can find it."
             )
+        elif audit.verdict is Completeness.UNVERIFIABLE and audit.declared_total is not None:
+            lines.append(
+                "                    more cases than the declared total, so the total counts "
+                "something else and proves nothing about what is missing."
+            )
         elif audit.verdict is Completeness.UNVERIFIABLE:
             lines.append(
                 "                    the region declares no total, so whether anything was "
                 "missed CANNOT be determined from this data."
             )
+    absent = [region.value for region in Region if region not in {a.region for a in audits}]
+    if absent:
+        lines.append(f"  [no rows      ] {', '.join(absent)}: nothing at all in this file")
     return "\n".join(lines) + "\n"
 
 
@@ -167,7 +175,9 @@ def render_comparison(
     if preferred is None:
         lines.append("  none -- no rule is both order-stable and measurable on this input.")
     else:
-        lines.append(f"  {preferred}, ranked on CLUSTER F1 among order-stable rules.")
+        untested = any(c.order_stable is None for c in comparisons)
+        among = "order stability was NOT tested" if untested else "among order-stable rules"
+        lines.append(f"  {preferred}, ranked on CLUSTER F1, {among}.")
         lines.append("  Order-unstable rules are excluded outright rather than penalised: a")
         lines.append("  partition that changes when you shuffle the input is not a measurement.")
     return "\n".join(lines) + "\n"
@@ -186,12 +196,13 @@ def write_entities_csv(path: Path, entities: Iterable[Entity]) -> None:
     for a singleton, which simply has no internal pair.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="", encoding="utf-8") as handle:
+    with path.open("w", newline="", encoding="utf-8-sig") as handle:
         writer = csv.writer(handle)
         writer.writerow(["display_name", "size", "regions", "weakest_internal_score", "members"])
         for entity in sorted(entities, key=lambda e: (-e.size, e.display_name)):
             writer.writerow([
-                entity.display_name,
+                # A spreadsheet would run a name starting with one of these as a formula.
+                f"'{name}" if (name := entity.display_name)[:1] in tuple("=+-@") else name,
                 entity.size,
                 ";".join(r.value for r in entity.regions),
                 "" if entity.weakest_internal_score is None

@@ -44,8 +44,8 @@ No model — the accuracy problem is string normalisation and clustering, both a
 │                                              difference a human cannot see     │
 │    -> normalisation happens BEFORE similarity, never after                     │
 │                                                                              │
-│  canonical() = fold -> strip punctuation -> strip TRAILING legal forms ->      │
-│                strip leading article                                           │
+│  canonical() = fold -> strip punctuation -> strip leading article ->           │
+│                strip TRAILING legal forms                                      │
 │    an EQUIVALENCE RELATION: string equality on a derived value, so it is       │
 │    transitive and order-independent. Exactly what similarity is not.           │
 │    'co' is only stripped from the TAIL -- 'Co-op Foods' would be mauled        │
@@ -95,7 +95,7 @@ No model — the accuracy problem is string normalisation and clustering, both a
 │  **That loss is invisible in the output and unrecoverable at ANY threshold.**  │
 │  So it is measured separately as pair_completeness, the CEILING on recall:     │
 │                                                                              │
-│    prefix_key    first 4 chars       80.0%   4 true pairs never compared      │
+│    prefix_key    first 4 chars       85.0%   3 true pairs never compared      │
 │    token_key     every token         85.0%   3                                │
 │    combined_key  UNION of both       95.0%   1                                │
 │                                                                              │
@@ -169,8 +169,8 @@ No model — the accuracy problem is string normalisation and clustering, both a
 ## The Bug: Complete Linkage Was Order-Dependent, and Fixing It Cost Accuracy
 
 The obvious greedy implementation scans candidate merges and takes the **first** that
-qualifies. That depends on row order, and it produced **three different partitions across six
-shuffles** of identical input — diverging precisely on the group that matters:
+qualifies. That depends on row order, and it gives **four different partitions across 41
+orders** of identical input, diverging precisely on the group that matters:
 
 ```
 partition A   {Palisade Holdings, Palisadr Holdings, Palisadr Holdimgs}
@@ -188,10 +188,10 @@ requires. And it cost real accuracy:
 
 | | pairwise F1 | cluster F1 | order |
 |:--|--:|--:|:--|
-| first-qualifying-merge | **0.824** | **0.846** | 3 partitions / 6 shuffles |
-| strongest-weakest-link | 0.647 | 0.795 | stable |
+| first-qualifying-merge | 0.821 to **0.974** | 0.907 to **0.960** | 4 partitions / 41 orders |
+| strongest-weakest-link | 0.821 | 0.907 | stable |
 
-**The worse one was kept.** An unreproducible 0.846 is not a measurement; it is one ordering's
+**The worse one was kept.** An unreproducible 0.974 is not a measurement; it is one ordering's
 luck and the next run reports something else. The deterministic rule groups by *which typo the
 names share* rather than by merchant — a real cost, stated rather than hidden.
 
@@ -212,15 +212,15 @@ output stops being a partition and every count becomes ambiguous.
 3.  dedupe on (case_id, region) -> 53 distinct, 3 dropped
       each survivor is the LATER observation, carrying the updated 'closed' status
       one case_id present in NA and EU stayed TWO cases
-4.  audit_pages per region
+4.  audit_pages per region, over all 56 rows
       na  complete      23 seen, declared 23, pages [1,2,3,4]
       eu  unverifiable  21 seen, NO declared total, pages [1,2,3]
       fe  gap_in_pages   9 seen, declared 14, pages [1,3]   <- page 2 never arrived
 5.  pair_completeness -> 95.0%, losing exactly ['Nordwind AB', 'Norwind AB']
 6.  for each linkage rule: score pairs, cluster, score twice, shuffle 6x
-      single     40 entities  chained=1  pairwise 0.700  cluster 0.805
-      complete   41 entities  chained=0  pairwise 0.647  cluster 0.795
-      canonical  46 entities  chained=0  pairwise 0.519  cluster 0.723
+      single     37 entities  chained=1  pairwise 0.844  cluster 0.919
+      complete   38 entities  chained=0  pairwise 0.821  cluster 0.907
+      canonical  43 entities  chained=0  pairwise 0.710  cluster 0.800
 7.  all three order-stable
 8.  preferred = single, on cluster F1 among stable rules -- with its chained entity
       printed directly above, so the trade is visible rather than buried
@@ -239,7 +239,7 @@ the two numbers are equal, so if that ever stops being true the build says so.
 ## Testing
 
 ```bash
-pytest                          # 107 tests, ~0.4s
+pytest                          # 139 tests, about 1s
 pytest --cov=case_search --cov-report=term-missing
 ```
 
@@ -273,7 +273,7 @@ class Settings(BaseSettings):
     cases: Path = Path("data/cases.jsonl")
     truth: Path = Path("data/truth.jsonl")
     threshold: float = Field(default=0.85, ge=0.0, le=1.0)
-    linkage: str = "single"
+    linkage: Linkage = Linkage.SINGLE
     max_block: int = Field(default=60, ge=2)
 ```
 

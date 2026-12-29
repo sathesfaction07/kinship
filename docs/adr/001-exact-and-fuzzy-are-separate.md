@@ -57,8 +57,8 @@ independently.
 
 ### Canonicalisation is the transitive part, and it does as much as it can
 
-`canonical()` is `fold → strip punctuation → strip trailing legal forms → strip leading
-article`. Because it is string equality on a derived value, it is transitive and
+`canonical()` is `fold → strip punctuation → strip leading article → strip trailing legal
+forms`. Because it is string equality on a derived value, it is transitive and
 order-independent — the only grouping here with those properties for free.
 
 `fold()` is NFKC then casefold, and **neither step is optional**:
@@ -136,10 +136,10 @@ that cannot distinguish them is confidently wrong rather than merely weak.
 
 **Neutral**
 
-- I suspected `difflib.SequenceMatcher` was asymmetric and probed it: it is not, 0 of 8 pairs.
-  The reason for a hand-written edit distance is that Ratcliff-Obershelp is not an edit
-  distance, and a per-edit cost of exactly `1/length` is what makes the chain analysis
-  arithmetic rather than empirical
+- `difflib.SequenceMatcher` was the alternative to a hand-written edit distance. It is not an
+  edit distance, and its score depends on which name comes first: 618 of the 1,378 pairs of
+  names in the corpus change when swapped. (An earlier version of this record said it was
+  symmetric, after 8 probes.)
 - `fold` and `canonical` are separate so a caller can choose how much normalisation to apply,
   and `explain` shows both stages
 - The alphabet is not restricted. Real schemes sometimes drop confusable characters; merchant

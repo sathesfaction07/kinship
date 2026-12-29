@@ -48,7 +48,7 @@ Comparing all pairs of 10,000 cases is 49,995,000 edit distances. Blocking only 
 
 | blocking key | pair completeness | true pairs never compared |
 |:--|--:|--:|
-| first 4 characters | 80.0% | 4 |
+| first 4 characters | 85.0% | 3 |
 | every token | 85.0% | 3 |
 | **both** | **95.0%** | **1** |
 
@@ -62,20 +62,24 @@ Measuring this separately is the only way to tell *"the matcher is too strict"* 
 
 ```
     rule      entities  largest  chained  order
-    single          40        5        1  stable
-    complete        41        3        0  stable
-    canonical       46        2        0  stable
+    single          37        5        1  stable
+    complete        38        3        0  stable
+    canonical       43        3        0  stable
 ```
 
 | rule | pairwise P | pairwise R | pairwise F1 | cluster F1 | chains? |
 |:--|--:|--:|--:|--:|:--|
-| single | 70.0% | 70.0% | 0.700 | **0.805** | **yes — 1** |
-| complete | 78.6% | 55.0% | 0.647 | 0.795 | no |
-| canonical | **100%** | 35.0% | 0.519 | 0.723 | no |
+| single | 76.0% | 95.0% | 0.844 | **0.919** | **yes — 1** |
+| complete | 84.2% | 80.0% | 0.821 | 0.907 | no |
+| canonical | **100%** | 55.0% | 0.710 | 0.800 | no |
 
 **The rule with the best cluster F1 is the only one that chains, and it is not the most precise one.** There is no dominant choice, so all three are reported rather than one being picked and the trade hidden. A test asserts this non-dominance, so if the corpus ever changes such that one rule wins outright, the build says so.
 
 `single` wins the stated preference because it ranks best on cluster F1 among order-stable rules — and the report prints its chained entity, with the offending score, immediately above.
+
+---
+
+These are figures for 53 invented cases that the code was fixed against, so expect real names to do worse.
 
 ---
 
@@ -111,8 +115,8 @@ kinship explain "ACME Foods" "Foods ACME"
 
 | Command | Purpose | Exit |
 |:--|:--|:--|
-| `resolve` | Dedupe, then group into entities | **1** on a page gap or a shortfall |
-| `compare` | Every linkage rule scored, plus order stability | **1** if no rule is stable and measurable |
+| `resolve` | Dedupe, then group into entities | **1** on a page gap, a shortfall or an unreadable row |
+| `compare` | Every linkage rule scored, plus order stability | **1** if no rule is stable and measurable, or the known answers don't fit the cases |
 | `explain` | Why two names score as they do | 0 |
 | `doctor` | Config, inputs, and how to read the vocabulary | 1 if inputs missing |
 
@@ -124,17 +128,17 @@ kinship explain "ACME Foods" "Foods ACME"
 |:--|:--|
 | `complete` | a declared total exists and was matched |
 | `short` | a declared total exists and was not matched |
-| `gap_in_pages` | page numbers are not contiguous. **Cases were definitely missed** |
-| `unverifiable` | no declared total. Nothing can be concluded |
+| `gap_in_pages` | a page number is missing, counting from page 1. **Cases were definitely missed** |
+| `unverifiable` | no declared total, or more cases than it. Nothing can be concluded |
 
 ```
-  [gap_in_pages ] fe: 9 case(s), declared 14, pages [1, 3]
+  [gap_in_pages ] fe: 9 case(s), declared total 14, pages [1, 3]
                     page(s) [2] were never seen. Any case on them is missing and NO
                     matcher can find it.
-  [unverifiable ] eu: 21 case(s), declared none declared, pages [1, 2, 3]
+  [unverifiable ] eu: 21 case(s), declared total none, pages [1, 2, 3]
                     the region declares no total, so whether anything was missed CANNOT
                     be determined from this data.
-  [complete     ] na: 23 case(s), declared 23, pages [1, 2, 3, 4]
+  [complete     ] na: 23 case(s), declared total 23, pages [1, 2, 3, 4]
 ```
 
 `gap_in_pages` outranks the totals: a missing page *proves* loss, while a total mismatch has innocent explanations. It is also the only completeness signal available with no declared total — which is most regions.
@@ -146,13 +150,34 @@ kinship explain "ACME Foods" "Foods ACME"
 ## Testing
 
 ```bash
-pytest                          # 107 tests, ~0.4s
+pytest                          # 139 tests, about 1s
 pytest --cov=case_search --cov-report=term-missing
 ```
 
 The property tests run against `data/`, so editing the corpus and breaking an invariant fails the build. Two exist to stop the others being vacuous: every region must be exercised, and the corpus must contain both singletons and multi-member entities. A pre-commit hook and a CI step both verify every truth key names a case that actually survives dedup — an orphan there would make every recall figure quietly wrong.
 
 Nothing is mocked, because nothing talks to a network.
+
+---
+
+## Found Later, by Using It
+
+All 107 tests passed while these were wrong. Each now has a test that failed on the old code.
+
+| Fault | Now |
+|:--|:--|
+| Legal forms written with dots were never removed: `B.V.` became `b v`. So `ACME Foods B.V.` did not match `ACME Foods Inc` | Initials are joined first. With the next row, recall of the default rule went from 70% to 95% |
+| `O'Hara & Sons` and `OHara and Sons` did not match | Apostrophes are dropped and `&` is `and` |
+| Every case with **no name** was merged into one merchant | A missing name matches nothing, and is listed |
+| `The Company` and `The Limited` both became `the`, and merged | The article is removed first |
+| `San Diego Zoo` lost its last word (`zoo` was in the list for the Polish `z o.o.`) | The Polish form is matched as three words |
+| `Store 12` and `Store 13` scored 0.875 and merged | Names whose numbers differ never match |
+| A missing **first** page was not noticed | Pages are counted from 1 |
+| A page whose cases were all seen again later was reported as never seen | Pages are checked before duplicates are dropped |
+| More cases than the declared total was called `complete` | `unverifiable` |
+| `CS_MAX_BLOCK` did nothing | It is used |
+| Known answers for cases not in the file quietly lowered recall | `compare` says so and fails |
+| An empty file passed; a time with a zone next to one without crashed | It fails; both are read as UTC |
 
 ---
 
@@ -169,7 +194,7 @@ Nothing is mocked, because nothing talks to a network.
 
 That last row is why normalisation happens *before* similarity: an edit distance across two Unicode spellings of the same glyphs reports a difference a human cannot see.
 
-**I suspected `difflib.SequenceMatcher` was asymmetric and checked rather than asserting. It is not** — 0 of 8 probe pairs. So the reason I wrote my own edit distance is not asymmetry; it is that Ratcliff-Obershelp is not an edit distance at all, and the number needed to be one I could reason about per-edit. Having a per-edit cost of exactly `1/length` is what makes the chain analysis above arithmetic rather than empirical.
+**`difflib.SequenceMatcher` depends on which name comes first, so it is not used.** I first wrote here that it doesn't, after probing 8 pairs. Over all 1,378 pairs of names in the corpus, 618 score differently when swapped (Python's own documentation shows `tide`/`diet` at 0.25 and 0.50). A match that depends on the order of two names is no use for grouping. It is also not an edit distance, and a per-edit cost of exactly `1/length` is what makes the chain above arithmetic.
 
 **A docstring number I wrote from intuition was wrong, and this is the third time across these projects.** I claimed the character similarity of `ACME Foods` against `Foods ACME` was 0.40. It is **0.00** — both canonical forms are ten characters differing at every position, so there is no partial credit whatsoever. The measurement corrected me, and the corrected figure makes the argument *stronger*: an average of character and token similarity would score a genuine match at 0.50, below any usable threshold. Hence the maximum rather than the average.
 
@@ -177,23 +202,23 @@ That last row is why normalisation happens *before* similarity: an edit distance
 
 **Jaccard, not containment.** Containment scores `ACME` against `ACME Foods Holdings International` a perfect 1.0, because every token of the first appears in the second. Those are plausibly different entities, and a metric that cannot distinguish them is worse than useless — it is confidently wrong.
 
-**Complete linkage was order-dependent, and my fix for it made accuracy worse.** The obvious greedy implementation takes the first qualifying merge, which depends on row order. It produced **three different partitions across six shuffles**, and the divergence landed exactly on the group that matters:
+**Complete linkage was order-dependent, and my fix for it made accuracy worse.** The obvious greedy implementation takes the first qualifying merge, which depends on row order. Run on the same cases in 41 different orders, it gives **four different groupings**, and they differ on the group that matters:
 
 ```
-partition A   {Palisade Holdings, Palisadr Holdings, Palisadr Holdimgs}
+sometimes     {Palisade Holdings, Palisadr Holdings, Palisadr Holdimgs}
               {Palisadr Holdimgz, Palisade Holdingz}          matches the truth
-partition B   {Palisade Holdings, Palisadr Holdings, Palisade Holdingz}
+sometimes     {Palisade Holdings, Palisadr Holdings, Palisade Holdingz}
               {Palisadr Holdimgs, Palisadr Holdimgz}          does not
 ```
 
-So it was sometimes exactly right and sometimes wrong on nothing but row order. Making the merge choice deterministic — strongest weakest-link, ties broken on sorted keys — cost real accuracy:
+Making the choice deterministic (strongest weakest-link, ties broken on sorted keys) gives up the lucky orders:
 
 | | pairwise F1 | cluster F1 | order |
 |:--|--:|--:|:--|
-| first-qualifying-merge | **0.824** | **0.846** | 3 partitions / 6 shuffles |
-| strongest-weakest-link | 0.647 | 0.795 | stable |
+| first merge that qualifies | 0.821 to **0.974** | 0.907 to **0.960** | 4 groupings in 41 orders |
+| strongest weakest-link | 0.821 | 0.907 | stable |
 
-**I kept the worse one.** An unreproducible 0.846 is not a measurement — it is one ordering's luck, and the next run would report something else. Reproducibly mediocre beats unreproducibly good when the number is the point. The deterministic rule now groups by *which typo the names share* rather than by merchant, and that is a real cost, stated rather than hidden.
+**I kept the second.** The 0.974 is what one row order gave, and the next run would report something else. The deterministic rule groups by *which typo the names share* rather than by merchant, and that is a real cost.
 
 **Which also means the ground truth for that chain is itself a judgement call.** Splitting five near-identical spellings into 3+2 is my assertion, and a careful human might split it differently. That is not a weakness of the corpus — it is the *point*. When the correct answer is genuinely unclear, an algorithm that confidently merges all five is asserting something unverifiable, and `weakest_internal_score` is what stops that assertion being silent.
 
@@ -204,6 +229,8 @@ So it was sometimes exactly right and sometimes wrong on nothing but row order. 
 **Precision, recall and F1 are `float | None`.** Precision is undefined when nothing was predicted; recall when there was nothing to find. A partition into singletons implies no pairs at all, so pairwise precision comes back `None` — the run made no claims, which is different from making wrong ones. F1 guards the both-zero case separately, because two defined-but-zero inputs give a real zero.
 
 **`summarise` excludes order-unstable rules outright rather than penalising them,** and returns `None` when nothing qualifies rather than a fabricated default. A partition that changes when you shuffle the input is not a candidate at any accuracy.
+
+**Two different real words can still look like a typo.** `Amber Foods` and `Amber Goods` are one letter apart, score 0.909, and are merged. Nothing here knows that `Foods` and `Goods` are both words. Raising the threshold loses real typos instead, so read the merged list before acting on it.
 
 **`strip_legal_form` only touches trailing tokens.** `Co` appears inside real names (`Co-op Foods`), so a global removal would maul them. And a name that is *only* a legal form (`Limited`) keeps its last token, because stripping it to nothing would make it identical to every other such name.
 

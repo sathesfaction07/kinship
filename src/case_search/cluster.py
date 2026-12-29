@@ -12,7 +12,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from itertools import combinations
 
-from case_search.block import BlockKey, candidate_pairs, combined_key
+from case_search.block import MAX_BLOCK, BlockKey, candidate_pairs, combined_key
 from case_search.models import Case, Entity, Linkage, Pair, Region
 from case_search.normalise import canonical
 from case_search.similarity import similarity
@@ -24,9 +24,10 @@ def score_pairs(
     cases: Iterable[Case],
     threshold: float,
     key: BlockKey = combined_key,
+    max_block: int = MAX_BLOCK,
 ) -> tuple[list[Pair], list[str]]:
     """Score every blocked pair, keeping those at or above the threshold."""
-    candidates, oversized = candidate_pairs(cases, key=key)
+    candidates, oversized = candidate_pairs(cases, key=key, max_block=max_block)
     matched = [
         Pair(left=left.key, right=right.key, score=score)
         for left, right in candidates
@@ -117,8 +118,8 @@ def _complete(cases: list[Case], pairs: list[Pair]) -> list[list[Key]]:
     matcher rejected.
 
     **The obvious greedy implementation is order-dependent, and measuring it is what forced
-    this one.** Scanning candidate merges and taking the FIRST that qualifies gave three
-    different partitions across six shuffles of the same input, and the divergence was not
+    this one.** Scanning candidate merges and taking the FIRST that qualifies gives four
+    different partitions across 41 orders of the same input, and the divergence was not
     cosmetic -- it landed on the group that matters:
 
         partition A   {Palisade Holdings, Palisadr Holdings, Palisadr Holdimgs}
@@ -140,8 +141,15 @@ def _complete(cases: list[Case], pairs: list[Pair]) -> list[list[Key]]:
     so the output stops being a partition and every downstream count becomes ambiguous.
     """
     scores = {pair.unordered: pair.score for pair in pairs}
-    groups: list[list[Key]] = sorted([case.key] for case in cases)
+    # A clique lies inside one connected component, and merges in different components don't
+    # affect each other. Working per component gives the same groups and compares far fewer.
+    return sorted(
+        group for component in _single(cases, pairs) for group in _cliques(component, scores)
+    )
 
+
+def _cliques(component: list[Key], scores: dict[frozenset[Key], float]) -> list[list[Key]]:
+    groups: list[list[Key]] = sorted([key] for key in component)
     while True:
         best: tuple[float, list[Key], int, int] | None = None
         for left_index, right_index in combinations(range(len(groups)), 2):
@@ -152,8 +160,8 @@ def _complete(cases: list[Case], pairs: list[Pair]) -> list[list[Key]]:
             weakest = min(score for score in crossing if score is not None)
             candidate = (weakest, sorted(left + right), left_index, right_index)
             # Strongest weakest-link wins; the member list breaks ties deterministically.
-            # Comparing NEGATED keys would prefer the last -- taking the minimum member list
-            # keeps the choice explainable as "the alphabetically first of the equally good".
+            # Of equally good merges, the alphabetically LAST member list is taken. Arbitrary,
+            # and the same every time.
             if best is None or (candidate[0], [str(k) for k in candidate[1]]) > (
                 best[0], [str(k) for k in best[1]]
             ):
@@ -164,7 +172,7 @@ def _complete(cases: list[Case], pairs: list[Pair]) -> list[list[Key]]:
         groups[left_index] = merged
         groups.pop(right_index)
 
-    return sorted(groups)
+    return groups
 
 
 def _canonical(cases: list[Case], pairs: list[Pair]) -> list[list[Key]]:
@@ -178,9 +186,10 @@ def _canonical(cases: list[Case], pairs: list[Pair]) -> list[list[Key]]:
     whether the fuzzy machinery earns its keep. If canonicalisation alone scores as well,
     the threshold and the linkage argument are ceremony.
     """
-    grouped: dict[str, list[Key]] = defaultdict(list)
+    grouped: dict[object, list[Key]] = defaultdict(list)
     for case in cases:
-        grouped[canonical(case.merchant_name)].append(case.key)
+        # A name with nothing in it is grouped with nothing.
+        grouped[canonical(case.merchant_name) or case.key].append(case.key)
     return sorted([sorted(members) for members in grouped.values()])
 
 
@@ -192,6 +201,7 @@ def resolve(
     threshold: float = 0.85,
     linkage: Linkage = Linkage.SINGLE,
     key: BlockKey = combined_key,
+    max_block: int = MAX_BLOCK,
 ) -> tuple[list[Entity], list[Pair], list[str]]:
     """Group cases into entities. Returns the entities, the matched pairs, and skipped blocks.
 
@@ -199,7 +209,7 @@ def resolve(
     taking it on trust -- which for single linkage is the difference between a number and an
     explanation.
     """
-    pairs, oversized = score_pairs(cases, threshold, key=key)
+    pairs, oversized = score_pairs(cases, threshold, key=key, max_block=max_block)
     scores = {pair.unordered: pair.score for pair in pairs}
     names = {case.key: case.merchant_name for case in cases}
     groups = _RULES[linkage](cases, pairs)

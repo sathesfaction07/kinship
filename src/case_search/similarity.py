@@ -8,6 +8,8 @@ clustering on it. See `cluster.py`.
 
 from __future__ import annotations
 
+import re
+
 from case_search.normalise import canonical, tokens
 
 
@@ -77,6 +79,16 @@ def token_similarity(left: str, right: str) -> float:
     return len(left_tokens & right_tokens) / len(union)
 
 
+def different_numbers(left: str, right: str) -> bool:
+    """Both names hold a number and the numbers disagree: "Store 12" and "Store 13".
+
+    They are one character apart, so an edit distance calls them a typo. In a number, one
+    character is the whole difference.
+    """
+    a, b = re.findall(r"\d+", left), re.findall(r"\d+", right)
+    return bool(a and b) and sorted(a) != sorted(b) and "".join(a) != "".join(b)
+
+
 def similarity(left: str, right: str) -> float:
     """The score used for matching: the MAXIMUM of character and token similarity.
 
@@ -104,6 +116,11 @@ def similarity(left: str, right: str) -> float:
     across two Unicode spellings of the same glyphs is meaningless.
     """
     left_canonical, right_canonical = canonical(left), canonical(right)
+    if not left_canonical or not right_canonical:
+        # Two missing names are not the same merchant.
+        return 0.0
+    if different_numbers(left_canonical, right_canonical):
+        return 0.0
     return max(
         character_similarity(left_canonical, right_canonical),
         token_similarity(left, right),

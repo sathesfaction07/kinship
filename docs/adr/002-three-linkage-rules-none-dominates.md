@@ -65,8 +65,7 @@ entity count incomparable to a truth set.
 ## The bug, and a fix that made accuracy worse
 
 The obvious greedy complete-linkage implementation takes the **first** qualifying merge. That
-depends on row order, and it produced **three different partitions across six shuffles**,
-diverging on exactly the group that matters:
+depends on row order, and it gives **four different partitions across 41 orders**, diverging on exactly the group that matters:
 
 ```
 partition A   {Palisade Holdings, Palisadr Holdings, Palisadr Holdimgs}
@@ -82,10 +81,10 @@ broken on sorted member keys (arbitrary, but total, which is what determinism re
 
 | | pairwise F1 | cluster F1 | order |
 |:--|--:|--:|:--|
-| first-qualifying-merge | **0.824** | **0.846** | 3 partitions / 6 shuffles |
-| strongest-weakest-link | 0.647 | 0.795 | stable |
+| first-qualifying-merge | 0.821 to **0.974** | 0.907 to **0.960** | 4 partitions / 41 orders |
+| strongest-weakest-link | 0.821 | 0.907 | stable |
 
-**The worse one was kept**, because an unreproducible 0.846 is not a measurement — it is one
+**The worse one was kept**, because an unreproducible 0.974 is not a measurement — it is one
 ordering's luck, and the next run reports something else. Reproducibly mediocre beats
 unreproducibly good when the number is the point.
 
@@ -96,9 +95,9 @@ rather than by merchant.
 
 | rule | pairwise P | pairwise R | pairwise F1 | cluster F1 | chains? |
 |:--|--:|--:|--:|--:|:--|
-| single | 70.0% | 70.0% | 0.700 | **0.805** | **yes — 1** |
-| complete | 78.6% | 55.0% | 0.647 | 0.795 | no |
-| canonical | **100%** | 35.0% | 0.519 | 0.723 | no |
+| single | 76.0% | 95.0% | 0.844 | **0.919** | **yes — 1** |
+| complete | 84.2% | 80.0% | 0.821 | 0.907 | no |
+| canonical | **100%** | 55.0% | 0.710 | 0.800 | no |
 
 The rule with the best cluster F1 is **the only one that chains**, and it is **not** the most
 precise. A test asserts this non-dominance, so if the corpus ever changes such that one rule
@@ -124,7 +123,7 @@ unverifiable. `weakest_internal_score` is what stops that assertion being silent
   singleton partition implying no pairs; pairwise forgiving what cluster scoring does not;
   `summarise` excluding an unstable rule that scores *better*
 - `TestPropertiesOverTheShippedCorpus` — exactly one chained entity of size five; all six false
-  pairs traced to it; canonical grouping at precision 1.0 and recall below 0.4; **no rule
+  pairs traced to it; canonical grouping at precision 1.0 and recall below 0.6; **no rule
   dominating**; order independence over the whole corpus
 - `setup.sh` and CI both re-derive the whole chain on a fresh clone
 
@@ -146,8 +145,8 @@ unverifiable. `weakest_internal_score` is what stops that assertion being silent
   caveat
 - The preferred rule is the one that chains. That is the honest reading of the data and it is
   an uncomfortable recommendation
-- Complete linkage is `O(n^2)` per merge round and re-scans after every merge, so it is much
-  slower than union-find. Fine at this scale, and it would need work at 10,000 cases
+- Complete linkage is `O(n^2)` per merge round and re-scans after every merge. It works inside
+  one connected group at a time, so it is slow only when a very large group is linked together
 - `summarise` ranks on cluster F1 with `-chained` only as a tie-break, so a rule could win
   while chaining if its F1 were high enough. The count is printed, but the ranking does not
   weight it

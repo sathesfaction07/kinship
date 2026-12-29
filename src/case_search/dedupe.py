@@ -24,10 +24,9 @@ def dedupe(cases: Iterable[Case]) -> tuple[list[Case], list[Duplicate]]:
     status while still counting the case once, so the count would be right and the content
     wrong -- which is harder to notice than a wrong count.
 
-    Ties on `observed_at` fall back to the input order, and the docstring says so rather than
-    implying a total order exists. Two observations with identical timestamps are
-    indistinguishable by the data, so any choice is arbitrary; being explicit at least makes
-    it reproducible for a given input.
+    Two different copies with the same `observed_at` can't be put in order by the data, so the
+    choice between them is arbitrary. It is made on their contents, so that it doesn't depend on
+    the order of the rows.
 
     Returns the dropped cases as `Duplicate` records rather than a count, so a surprising
     number can be investigated instead of merely believed.
@@ -40,7 +39,9 @@ def dedupe(cases: Iterable[Case]) -> tuple[list[Case], list[Duplicate]]:
         if existing is None:
             best[case.key] = case
             continue
-        if case.observed_at > existing.observed_at:
+        if (case.observed_at, case.model_dump_json()) > (
+            existing.observed_at, existing.model_dump_json()
+        ):
             best[case.key] = case
             duplicates.append(Duplicate(
                 key=case.key,
@@ -61,6 +62,9 @@ def dedupe(cases: Iterable[Case]) -> tuple[list[Case], list[Duplicate]]:
 
 def audit_pages(cases: Iterable[Case]) -> list[PageAudit]:
     """Per region, whether the pages we hold look like all the pages there were.
+
+    Give it every row that arrived, before `dedupe`. Afterwards, a page whose cases were all
+    seen again later has no rows left, and it looked like a page that never came.
 
     Kept separate from match accuracy because the two fail independently and have opposite
     remedies. A case on a page the platform never returned cannot be matched by any threshold
@@ -90,25 +94,25 @@ def audit_pages(cases: Iterable[Case]) -> list[PageAudit]:
 
         missing: tuple[int, ...] = ()
         if pages:
-            missing = tuple(p for p in range(pages[0], pages[-1] + 1) if p not in pages)
+            # From page 1, or 0 where a source counts from 0: pages [2, 3] mean 1 is missing.
+            missing = tuple(p for p in range(min(1, pages[0]), pages[-1]) if p not in pages)
 
+        seen = len({case.key for case in group})
         if missing:
             verdict = Completeness.GAP_IN_PAGES
-        elif declared is None:
+        elif declared is None or seen > declared:
+            # More cases than the total means the total counts something else, so it proves
+            # nothing about what is missing.
             verdict = Completeness.UNVERIFIABLE
-        elif len(group) < declared:
+        elif seen < declared:
             verdict = Completeness.SHORT
         else:
-            # Equal or over. Over is folded into COMPLETE here rather than given its own
-            # verdict, because dedup has already run: a surplus after dedup means the
-            # declared total counts something other than distinct cases, which is a
-            # statement about the source and not a problem with this run.
             verdict = Completeness.COMPLETE
 
         audits.append(PageAudit(
             region=region,
             verdict=verdict,
-            cases_seen=len(group),
+            cases_seen=seen,
             declared_total=declared,
             pages_seen=pages,
             missing_pages=missing,

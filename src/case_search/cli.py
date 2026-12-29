@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import click
+from pydantic import ValidationError
 
 from case_search.block import combined_key, pair_completeness, prefix_key, token_key
 from case_search.cluster import chained_entities, resolve
@@ -30,10 +31,19 @@ from case_search.render import (
     write_entities_csv,
     write_json,
 )
-from case_search.similarity import character_similarity, similarity, token_similarity
+from case_search.similarity import (
+    character_similarity,
+    different_numbers,
+    similarity,
+    token_similarity,
+)
 from case_search.sources import load_cases, load_truth
 
-SETTINGS = Settings()
+try:
+    SETTINGS = Settings()
+except ValidationError as error:
+    problem = error.errors()[0]
+    raise SystemExit(f"Error: CS_{str(problem['loc'][0]).upper()}: {problem['msg']}") from None
 BLOCK_KEYS = {"prefix": prefix_key, "token": token_key, "combined": combined_key}
 
 
@@ -41,7 +51,20 @@ def _load(cases_path: Path) -> tuple[list, list[str]]:
     if not cases_path.exists():
         click.echo(f"cases file not found: {cases_path}", err=True)
         raise SystemExit(1)
-    return load_cases(cases_path)
+    rows, problems = load_cases(cases_path)
+    if not rows:
+        click.echo(f"no readable cases in {cases_path}", err=True)
+        for problem in problems[:5]:
+            click.echo(f"  {problem}", err=True)
+        raise SystemExit(1)
+    return rows, problems
+
+
+def _load_truth(path: Path) -> dict:
+    try:
+        return load_truth(path)
+    except ValueError as error:
+        raise click.ClickException(str(error)) from error
 
 
 @click.group()
@@ -54,7 +77,7 @@ def cli() -> None:
 @click.option("-i", "--cases", type=click.Path(path_type=Path), default=SETTINGS.cases)
 @click.option("-t", "--threshold", type=click.FloatRange(0.0, 1.0), default=SETTINGS.threshold)
 @click.option("-l", "--linkage", type=click.Choice([e.value for e in Linkage]),
-              default=SETTINGS.linkage)
+              default=SETTINGS.linkage.value)
 @click.option("-b", "--block", type=click.Choice(sorted(BLOCK_KEYS)), default="combined")
 @click.option("-o", "--output", type=click.Path(path_type=Path), default=None)
 def resolve_command(
@@ -63,16 +86,22 @@ def resolve_command(
     """Dedupe on the composite key, then group the remainder into entities."""
     rows, problems = _load(cases)
     kept, duplicates = dedupe(rows)
-    audits = audit_pages(kept)
+    audits = audit_pages(rows)
 
     chosen = Linkage(linkage)
     entities, pairs, oversized = resolve(
-        kept, threshold=threshold, linkage=chosen, key=BLOCK_KEYS[block]
+        kept, threshold=threshold, linkage=chosen, key=BLOCK_KEYS[block],
+        max_block=SETTINGS.max_block,
     )
     chained = chained_entities(entities, threshold)
 
     click.echo(render_dedupe(len(rows), kept, duplicates, audits, problems))
     click.echo(render_entities(entities, threshold, oversized))
+    nameless = [c for c in kept if not canonical(c.merchant_name)]
+    if nameless:
+        named = ", ".join(f"{c.case_id}/{c.region.value}" for c in nameless[:5])
+        click.echo(f"  {len(nameless)} case(s) have no usable name and are matched with "
+                   f"nothing: {named}\n")
 
     if output:
         write_json(output / "report.json", {
@@ -86,6 +115,7 @@ def resolve_command(
                 "matched_pairs": len(pairs),
                 "oversized_blocks": sorted(oversized),
                 "unreadable_rows": len(problems),
+                "cases_without_a_name": len(nameless),
                 "linkage": chosen.value,
                 "threshold": threshold,
             },
@@ -145,20 +175,22 @@ def compare(
     cases: Path, truth: Path, threshold: float, block: str, shuffles: int, output: Path | None
 ) -> None:
     """Score every linkage rule against a truth set, and test order stability."""
-    rows, _ = _load(cases)
+    rows, problems = _load(cases)
     if not truth.exists():
         click.echo(f"truth file not found: {truth}", err=True)
         raise SystemExit(1)
 
     kept, _ = dedupe(rows)
-    known = load_truth(truth)
+    known = _load_truth(truth)
     key = BLOCK_KEYS[block]
 
-    blocking, lost = pair_completeness(kept, known, key=key)
+    blocking, lost = pair_completeness(kept, known, key=key, max_block=SETTINGS.max_block)
 
     comparisons: list[Comparison] = []
     for rule in Linkage:
-        entities, _, _ = resolve(kept, threshold=threshold, linkage=rule, key=key)
+        entities, _, _ = resolve(
+            kept, threshold=threshold, linkage=rule, key=key, max_block=SETTINGS.max_block
+        )
 
         stable: bool | None = None
         if shuffles:
@@ -167,7 +199,10 @@ def compare(
             for seed in range(shuffles):
                 shuffled = list(kept)
                 random.Random(seed).shuffle(shuffled)
-                again, _, _ = resolve(shuffled, threshold=threshold, linkage=rule, key=key)
+                again, _, _ = resolve(
+                    shuffled, threshold=threshold, linkage=rule, key=key,
+                    max_block=SETTINGS.max_block,
+                )
                 if sorted(tuple(e.members) for e in again) != reference:
                     stable = False
                     break
@@ -219,6 +254,22 @@ def compare(
         })
         click.echo(f"wrote {output}/comparison.json")
 
+    present = {c.key for c in kept}
+    orphans = sorted(set(known) - present)
+    unlabelled = len(present - set(known))
+    if unlabelled:
+        click.echo(f"  {unlabelled} of {len(kept)} case(s) have no known answer and are not scored")
+    if problems or orphans:
+        if problems:
+            click.echo(f"FAIL {len(problems)} unreadable row(s)", err=True)
+        if orphans:
+            first = f"{orphans[0][0]}/{orphans[0][1].value}"
+            click.echo(
+                f"FAIL {len(orphans)} known answer(s) are for cases not in this file, such as "
+                f"{first}. They count as misses, so recall is too low",
+                err=True,
+            )
+        sys.exit(1)
     if preferred is None:
         click.echo("FAIL no linkage rule is both order-stable and measurable", err=True)
         sys.exit(1)
@@ -238,6 +289,12 @@ def explain(left: str, right: str) -> None:
     token = token_similarity(left, right)
     combined = similarity(left, right)
     click.echo("")
+    if combined < max(character, token):
+        click.echo("  held at 0: " + (
+            "the numbers in the names differ"
+            if different_numbers(canonical(left), canonical(right))
+            else "a name with no letters or digits matches nothing"
+        ))
     click.echo(f"  character   {character:.3f}   edit distance over canonical forms")
     click.echo(f"  token       {token:.3f}   Jaccard over canonical token sets")
     click.echo(f"  combined    {combined:.3f}   the MAXIMUM, because the two measures fail on")
@@ -278,7 +335,7 @@ def doctor(cases: Path, truth: Path) -> None:
         click.echo(f"  cases       MISSING: {cases}")
         failed = True
     if truth.exists():
-        known = load_truth(truth)
+        known = _load_truth(truth)
         click.echo(f"  truth       {len(known)} key(s) across "
                    f"{len(set(known.values()))} entit(ies)")
     else:

@@ -7,10 +7,11 @@ tell whether we saw everything".
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 
 class Region(StrEnum):
@@ -64,13 +65,19 @@ class Case(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    case_id: str
+    case_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     region: Region
     merchant_name: str
     observed_at: datetime
-    page: int | None = None
+    page: int | None = Field(default=None, ge=0)
     declared_total: int | None = None
     status: str = "open"
+
+    @field_validator("observed_at")
+    @classmethod
+    def _in_utc(cls, value: datetime) -> datetime:
+        """A time with no zone is read as UTC, so times with and without one can be compared."""
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
     @property
     def key(self) -> tuple[str, Region]:

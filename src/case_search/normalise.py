@@ -17,8 +17,11 @@ LEGAL_FORMS = frozenset({
     "ab", "ag", "aps", "as", "bv", "co", "company", "corp", "corporation", "cv", "eood",
     "gmbh", "inc", "incorporated", "kft", "kg", "kk", "limited", "llc", "llp", "ltd", "ltda",
     "mbh", "nv", "oy", "oyj", "plc", "pte", "pty", "sa", "sarl", "sas", "sl", "spa", "srl",
-    "sro", "ug", "zoo",
+    "sro", "ug",
 })
+# Forms written as several words. "zoo" used to be in the list above to catch "z o.o.", and it
+# turned "San Diego Zoo" into "san diego".
+LEGAL_PHRASES = (("sp", "z", "oo"), ("s", "de", "rl", "de", "cv"), ("s", "de", "rl"))
 
 # Leading articles, dropped so that "The ACME Corp" and "ACME Corp" agree. This matters more
 # than it looks: a blocking key built from the first characters of the name puts those two in
@@ -26,6 +29,8 @@ LEGAL_FORMS = frozenset({
 LEADING_ARTICLES = frozenset({"the", "a", "an", "la", "le", "el", "der", "die", "das"})
 
 _PUNCTUATION = re.compile(r"[^\w\s]", flags=re.UNICODE)
+_APOSTROPHE = re.compile(r"(?<=\w)['\u2019\u02bc`](?=\w)")
+_INITIALS = re.compile(r"(?<!\w)[^\W\d_](?:[./][^\W\d_])+(?!\w)")
 _WHITESPACE = re.compile(r"\s+", flags=re.UNICODE)
 
 
@@ -64,8 +69,18 @@ def strip_punctuation(text: str) -> str:
     'ACME, Inc.' and 'ACME Inc' should agree. Note `\\w` is Unicode-aware, so accented
     letters survive -- dropping them would merge genuinely distinct names in languages
     where the accent is the only difference.
+
+    Three marks are joined up or spelt out instead of becoming a space:
+
+        "O'Hara"  and "OHara"         an apostrophe inside a word is dropped
+        "B.V.", "K.K.", "A/S"         initials are joined, or they never look like the legal
+                                      forms "bv", "kk" and "as" and are never stripped
+        "&"                           is "and"
     """
-    return _WHITESPACE.sub(" ", _PUNCTUATION.sub(" ", text)).strip()
+    text = _APOSTROPHE.sub("", text)
+    text = _INITIALS.sub(lambda m: re.sub("[./]", "", m.group()), text)
+    text = _PUNCTUATION.sub(" ", text.replace("&", " and "))
+    return _WHITESPACE.sub(" ", text).strip()
 
 
 def strip_legal_form(text: str) -> str:
@@ -79,8 +94,16 @@ def strip_legal_form(text: str) -> str:
     Applied repeatedly, because 'ACME Pte Ltd' has two.
     """
     tokens = text.split()
-    while len(tokens) > 1 and tokens[-1] in LEGAL_FORMS:
-        tokens.pop()
+    while len(tokens) > 1:
+        ending = next((p for p in LEGAL_PHRASES if tuple(tokens[-len(p):]) == p), None)
+        if ending and len(tokens) > len(ending):
+            del tokens[-len(ending):]
+        elif tokens[-1] in LEGAL_FORMS:
+            tokens.pop()
+        else:
+            break
+        if len(tokens) > 1 and tokens[-1] == "and":  # "Foo GmbH & Co. KG"
+            tokens.pop()
     return " ".join(tokens)
 
 
@@ -103,7 +126,9 @@ def canonical(name: str) -> str:
     So the split of labour is: canonicalisation does as much of the work as it can prove,
     and similarity is only consulted for what is left over.
     """
-    return strip_leading_article(strip_legal_form(strip_punctuation(fold(name))))
+    # The article goes first. The other way round, "The Company" and "The Limited" both became
+    # "the" and were merged.
+    return strip_legal_form(strip_leading_article(strip_punctuation(fold(name))))
 
 
 def tokens(name: str) -> frozenset[str]:

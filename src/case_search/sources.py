@@ -22,7 +22,7 @@ def load_cases(path: Path) -> tuple[list[Case], list[str]]:
     cases: list[Case] = []
     problems: list[str] = []
 
-    with path.open(encoding="utf-8") as handle:
+    with path.open(encoding="utf-8-sig") as handle:
         for number, line in enumerate(handle, start=1):
             stripped = line.strip()
             if not stripped:
@@ -45,11 +45,16 @@ def load_truth(path: Path) -> dict[Key, str]:
     is a partition.
     """
     truth: dict[Key, str] = {}
-    with path.open(encoding="utf-8") as handle:
-        for line in handle:
+    with path.open(encoding="utf-8-sig") as handle:
+        for number, line in enumerate(handle, start=1):
             stripped = line.strip()
             if not stripped:
                 continue
-            row = json.loads(stripped)
-            truth[(row["case_id"], Region(row["region"]))] = row["entity"]
+            try:
+                row = json.loads(stripped)
+                key, entity = (row["case_id"], Region(row["region"])), str(row["entity"])
+            except (ValueError, KeyError, TypeError) as error:
+                raise ValueError(f"{path.name}:{number}: not a truth row ({error!r})") from error
+            if truth.setdefault(key, entity) != entity:
+                raise ValueError(f"{path.name}:{number}: {key[0]}/{key[1]} is in two entities")
     return truth

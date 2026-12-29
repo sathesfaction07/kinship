@@ -89,7 +89,7 @@ class TestCompare:
         assert rules["canonical"]["chained"] == 0
         # Canonical grouping never merges wrongly, and finds barely a third of the pairs.
         assert rules["canonical"]["pairwise"]["precision"] == 1.0
-        assert rules["canonical"]["pairwise"]["recall"] < 0.4
+        assert rules["canonical"]["pairwise"]["recall"] < 0.6
         assert payload["blocking"]["pair_completeness"] < 1.0
         assert len(payload["blocking"]["lost_pairs"]) == 1
 

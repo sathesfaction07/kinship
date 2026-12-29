@@ -118,9 +118,9 @@ class TestPageAudit:
         assert audit.verdict is Completeness.GAP_IN_PAGES
         assert audit.missing_pages == (2, 3)
 
-    def test_surplus_is_not_a_failure_after_dedup(self):
+    def test_a_surplus_proves_nothing(self):
         cases = [make_case(f"C{i}", page=1, declared_total=2) for i in range(4)]
-        assert audit_pages(cases)[0].verdict is Completeness.COMPLETE
+        assert audit_pages(cases)[0].verdict is Completeness.UNVERIFIABLE
 
     def test_regions_are_audited_separately(self):
         cases = [
@@ -419,7 +419,7 @@ class TestRendering:
         ]
         target = tmp_path / "entities.csv"
         write_entities_csv(target, entities)
-        rows = list(csv.DictReader(target.open(encoding="utf-8", newline="")))
+        rows = list(csv.DictReader(target.open(encoding="utf-8-sig", newline="")))
         by_name = {row["display_name"]: row for row in rows}
         # Empty, not 0 -- which in a similarity column would read as "completely dissimilar".
         assert by_name["solo"]["weakest_internal_score"] == ""
@@ -541,9 +541,9 @@ class TestPropertiesOverTheShippedCorpus:
         entities, _, _ = resolve(distinct, threshold=THRESHOLD, linkage=Linkage.CANONICAL)
         score = pairwise(entities, truth)
         # It merges only on exact canonical equality, so it never merges wrongly -- and it
-        # finds barely a third of the true pairs, which is the cost.
+        # misses close to half of the true pairs, which is the cost.
         assert score.precision == 1.0
-        assert score.recall < 0.4
+        assert score.recall < 0.6
 
     def test_no_rule_dominates_on_this_corpus(self, distinct, truth):
         results = {}
